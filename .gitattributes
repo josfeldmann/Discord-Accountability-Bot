@@ -1,0 +1,2 @@
+# Files that run on Linux must keep LF line endings, even when edited on Windows.
+*.py       text eol=lf
