@@ -23,6 +23,7 @@ Registered members log a check-in by **@mentioning the bot in a post, in any cha
 
 > ✅ **Log Recorded - Weekly Checkin Complete**
 > Current Streak: 2 weeks
+> Total Logs: 14
 
 Discord only allows "only you can see this" messages as replies to slash commands, so the confirmation comes by DM. If someone has DMs from server members turned off, the bot replies under their post instead, and that reply deletes itself after 15 seconds.
 
@@ -37,7 +38,7 @@ Mentioning the bot's role counts too. Replying to one of the bot's messages does
 | `/unregister` | Leave the program and lose the role. Your stats are kept |
 | `/stats [member]` | Total logs, current and longest daily and weekly streaks |
 | `/reminders on\|off` | Turn the Sunday-noon reminder ping on or off |
-| `/leaderboard` | Top 10 members by current weekly streak |
+| `/leaderboard` | Top 10 members by current weekly streak, with total logs and daily streak |
 | `/backup` | Bot owner only. Privately sends you a copy of the database |
 
 ## How streaks work

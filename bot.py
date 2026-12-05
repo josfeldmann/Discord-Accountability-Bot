@@ -153,7 +153,7 @@ async def record_mention_log(message: discord.Message) -> None:
 
     # Only the timestamp is saved; the post's text is never stored.
     db.add_log(guild_id, user.id, today())
-    _, s = member_stats(guild_id, user.id)
+    total, s = member_stats(guild_id, user.id)
 
     try:
         await message.add_reaction("👍")
@@ -164,7 +164,8 @@ async def record_mention_log(message: discord.Message) -> None:
     await send_private(
         message,
         "✅ **Log Recorded - Weekly Checkin Complete**\n"
-        f"Current Streak: {plural(s.current_weekly, 'week')}",
+        f"Current Streak: {plural(s.current_weekly, 'week')}\n"
+        f"Total Logs: {total}",
     )
 
 
@@ -295,10 +296,12 @@ async def leaderboard(interaction: discord.Interaction) -> None:
     if not rows:
         await interaction.response.send_message("No one has registered yet.", ephemeral=True)
         return
-    lines = [f"**{i}.** <@{uid}> — 📅 {w} wk · 🔥 {d} day · {t} logs"
+    lines = [f"**{i}.** <@{uid}> — 📅 {plural(w, 'week')} · 📝 {plural(t, 'log')} · "
+             f"🔥 {plural(d, 'day')}"
              for i, (w, d, t, uid) in enumerate(rows[:10], start=1)]
     embed = discord.Embed(title="Accountability leaderboard",
                           description="\n".join(lines), color=discord.Color.gold())
+    embed.set_footer(text="📅 weekly streak · 📝 total logs · 🔥 daily streak")
     await interaction.response.send_message(
         embed=embed, allowed_mentions=discord.AllowedMentions.none())
 
