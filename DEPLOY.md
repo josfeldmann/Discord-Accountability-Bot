@@ -76,7 +76,7 @@ The bot is now online. In your Discord server, an admin runs `/setup channel:#ac
 
 These are Discord settings, not Wispbyte ones:
 
-- Invite the bot with the **`bot`** and **`applications.commands`** scopes and the **Manage Roles**, **Send Messages** and **Embed Links** permissions.
+- Invite the bot with the **`bot`** and **`applications.commands`** scopes and the **Manage Roles**, **View Channels**, **Send Messages**, **Embed Links**, **Add Reactions** and **Read Message History** permissions.
 - In Server Settings → Roles, drag the bot's role **above** the accountability role.
 - Slash commands can take a while to appear the first time. For instant updates while testing, add `GUILD_ID=<your server ID>` to `.env` and restart.
 

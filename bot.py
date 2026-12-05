@@ -1,10 +1,13 @@
 """Weekly accountability tracker Discord bot.
 
+Logging
+  A registered member @mentions the bot in a post in any channel. The bot reacts
+  with 👍 and privately DMs them their updated weekly streak.
+
 Commands
-  /setup <channel> <role>   (admins) choose the log channel and participant role
+  /setup <channel> <role>   (admins) choose the reminder channel and participant role
   /register                 join the program (gets the role)
   /unregister               leave the program (history is kept)
-  /log <message>            post today's progress to the log channel
   /stats [member]           totals and daily / weekly streaks
   /reminders <on|off>       toggle the Sunday-noon reminder ping
   /leaderboard              top members by current weekly streak
@@ -64,6 +67,8 @@ def member_stats(guild_id: int, user_id: int) -> tuple[int, StreakStats]:
 
 class AccountabilityBot(commands.Bot):
     def __init__(self) -> None:
+        # Default intents are enough: Discord always shows a bot the messages that
+        # mention it, so the privileged Message Content intent isn't needed.
         intents = discord.Intents.default()
         super().__init__(command_prefix=commands.when_mentioned, intents=intents)
 
@@ -78,6 +83,12 @@ class AccountabilityBot(commands.Bot):
 
     async def on_ready(self) -> None:
         log.info("Logged in as %s (timezone %s)", self.user, TZ)
+
+    async def on_message(self, message: discord.Message) -> None:
+        # Replaces commands.Bot's prefix-command handling: an @mention is a log.
+        if message.author.bot or message.guild is None or not mentions_bot(message):
+            return
+        await record_mention_log(message)
 
 
 bot = AccountabilityBot()
@@ -99,6 +110,64 @@ async def get_setup(interaction: discord.Interaction):
     return channel, role
 
 
+def mentions_bot(message: discord.Message) -> bool:
+    """True if the post explicitly @mentions the bot or its role.
+
+    Uses the mentions typed in the text, so replying to one of the bot's
+    messages (which pings it automatically) doesn't count as a log.
+    """
+    if bot.user.id in message.raw_mentions:
+        return True
+    self_role = message.guild.self_role
+    return bool(self_role and self_role.id in message.raw_role_mentions)
+
+
+def plural(n: int, word: str) -> str:
+    return f"{n} {word}{'' if n == 1 else 's'}"
+
+
+async def send_private(message: discord.Message, text: str) -> None:
+    """DM the author. If their DMs are closed, reply briefly in-channel instead."""
+    try:
+        await message.author.send(text)
+    except discord.Forbidden:
+        try:
+            await message.reply(
+                f"{text}\n-# Turn on DMs from server members to get this privately. "
+                "This message deletes itself in 15 seconds.",
+                delete_after=15, mention_author=True,
+            )
+        except discord.HTTPException:
+            log.warning("Couldn't confirm log for %s in #%s", message.author, message.channel)
+
+
+async def record_mention_log(message: discord.Message) -> None:
+    guild_id, user = message.guild.id, message.author
+    if not db.is_registered(guild_id, user.id):
+        await send_private(
+            message,
+            "You're not registered for the accountability program yet. "
+            "Use `/register` first, then @ me again to log.",
+        )
+        return
+
+    # Only the timestamp is saved; the post's text is never stored.
+    db.add_log(guild_id, user.id, today())
+    _, s = member_stats(guild_id, user.id)
+
+    try:
+        await message.add_reaction("👍")
+    except discord.HTTPException:
+        log.warning("Couldn't react in #%s (missing Add Reactions or Read Message "
+                    "History permission?)", message.channel)
+
+    await send_private(
+        message,
+        "✅ **Log Recorded - Weekly Checkin Complete**\n"
+        f"Current Streak: {plural(s.current_weekly, 'week')}",
+    )
+
+
 def stats_embed(member: discord.Member, total: int, s: StreakStats) -> discord.Embed:
     embed = discord.Embed(title=f"Accountability stats for {member.display_name}",
                           color=discord.Color.orange())
@@ -115,10 +184,10 @@ def stats_embed(member: discord.Member, total: int, s: StreakStats) -> discord.E
 
 # ---------------------------------------------------------------- commands
 
-@bot.tree.command(description="Admin: set the log channel and the participant role.")
+@bot.tree.command(description="Admin: set the reminder channel and the participant role.")
 @app_commands.guild_only()
 @app_commands.default_permissions(manage_guild=True)
-@app_commands.describe(channel="Where /log posts go (and Sunday reminders)",
+@app_commands.describe(channel="Where the Sunday reminders are posted",
                        role="Role given to registered members")
 async def setup(interaction: discord.Interaction, channel: discord.TextChannel,
                 role: discord.Role) -> None:
@@ -138,7 +207,8 @@ async def setup(interaction: discord.Interaction, channel: discord.TextChannel,
 
     db.set_config(interaction.guild_id, channel.id, role.id)
     await interaction.response.send_message(
-        f"Setup complete. Logs go to {channel.mention}; participants get {role.mention}.",
+        f"Setup complete. Sunday reminders go to {channel.mention}; "
+        f"participants get {role.mention}.",
         ephemeral=True,
     )
 
@@ -157,7 +227,7 @@ async def register(interaction: discord.Interaction) -> None:
     db.register(interaction.guild_id, interaction.user.id)
     await interaction.response.send_message(
         f"Welcome to the accountability program! You now have {role.mention}.\n"
-        f"Use `/log` to post progress in {channel.mention}. "
+        f"To log progress, @mention {bot.user.mention} in a post in any channel. "
         "Sunday reminders are **on** — turn them off with `/reminders off`.",
         ephemeral=True,
     )
@@ -176,45 +246,6 @@ async def unregister(interaction: discord.Interaction) -> None:
         await interaction.user.remove_roles(role, reason="Left accountability program")
     await interaction.response.send_message(
         "You've left the program. Your stats are saved if you `/register` again.",
-        ephemeral=True,
-    )
-
-
-@bot.tree.command(name="log", description="Log what you worked on today.")
-@app_commands.guild_only()
-@app_commands.describe(message="What did you work on?")
-async def log_cmd(interaction: discord.Interaction,
-                  message: app_commands.Range[str, 1, 2000]) -> None:
-    channel, role = await get_setup(interaction)
-    if not channel:
-        return
-    if not db.is_registered(interaction.guild_id, interaction.user.id):
-        await interaction.response.send_message(
-            "You need to `/register` before logging.", ephemeral=True)
-        return
-
-    log_id = db.add_log(interaction.guild_id, interaction.user.id, message, today())
-    total, s = member_stats(interaction.guild_id, interaction.user.id)
-
-    embed = discord.Embed(description=message, color=discord.Color.green(),
-                          timestamp=discord.utils.utcnow())
-    embed.set_author(name=interaction.user.display_name,
-                     icon_url=interaction.user.display_avatar.url)
-    embed.set_footer(text=f"🔥 {s.current_daily}-day streak · "
-                          f"📅 {s.current_weekly}-week streak · log #{total}")
-    try:
-        posted = await channel.send(embed=embed,
-                                    allowed_mentions=discord.AllowedMentions.none())
-    except discord.HTTPException:
-        db.delete_log(log_id)
-        await interaction.response.send_message(
-            f"I couldn't post in {channel.mention}; your log wasn't saved.", ephemeral=True)
-        return
-
-    db.set_log_message(log_id, posted.id)
-    await interaction.response.send_message(
-        f"Logged! {posted.jump_url}\n🔥 Daily streak: **{s.current_daily}** · "
-        f"📅 Weekly streak: **{s.current_weekly}**",
         ephemeral=True,
     )
 
@@ -309,7 +340,8 @@ async def weekly_reminder() -> None:
             continue
         mentions = " ".join(f"<@{uid}>" for uid in user_ids)
         text = (f"⏰ **Weekly accountability reminder!** It's Sunday — "
-                f"use `/log` to submit your weekly post and keep your streak alive.\n")
+                f"@mention {bot.user.mention} in a post to submit your weekly "
+                f"check-in and keep your streak alive.\n")
         # Discord messages max out at 2000 characters; split mentions if needed.
         chunks, current = [], text
         for m in mentions.split(" "):

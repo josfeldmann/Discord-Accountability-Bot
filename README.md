@@ -5,7 +5,7 @@ A Discord bot for tracking weekly progress on a project and keeping daily and we
 ## Setup
 
 1. Create an application at https://discord.com/developers/applications, add a **Bot**, and copy its token.
-2. Invite it with the `bot` and `applications.commands` scopes and these permissions: **Manage Roles**, **Send Messages**, **Embed Links**.
+2. Invite it with the `bot` and `applications.commands` scopes and these permissions: **Manage Roles**, **View Channels**, **Send Messages**, **Embed Links**, **Add Reactions**, **Read Message History**.
 3. In Server Settings → Roles, drag the bot's role **above** the accountability role.
 4. Install and configure:
    ```
@@ -17,14 +17,24 @@ A Discord bot for tracking weekly progress on a project and keeping daily and we
    ```
 5. In your server, an admin runs `/setup channel:#accountability role:@Accountability`.
 
+## Logging progress
+
+Registered members log a check-in by **@mentioning the bot in a post, in any channel**, for example `Finished the level editor today @AccountabilityBot`. The bot reacts with 👍 and DMs them privately:
+
+> ✅ **Log Recorded - Weekly Checkin Complete**
+> Current Streak: 2 weeks
+
+Discord only allows "only you can see this" messages as replies to slash commands, so the confirmation comes by DM. If someone has DMs from server members turned off, the bot replies under their post instead, and that reply deletes itself after 15 seconds.
+
+Mentioning the bot's role counts too. Replying to one of the bot's messages doesn't, unless you type the @mention.
+
 ## Commands
 
 | Command | What it does |
 |---|---|
-| `/setup <channel> <role>` | Admin only. Sets the log channel and the participant role |
+| `/setup <channel> <role>` | Admin only. Sets the channel for Sunday reminders and the participant role |
 | `/register` | Join the program and get the role. Reminders are on by default |
 | `/unregister` | Leave the program and lose the role. Your stats are kept |
-| `/log <message>` | Posts your message to the log channel and updates your streaks |
 | `/stats [member]` | Total logs, current and longest daily and weekly streaks |
 | `/reminders on\|off` | Turn the Sunday-noon reminder ping on or off |
 | `/leaderboard` | Top 10 members by current weekly streak |
@@ -34,10 +44,10 @@ A Discord bot for tracking weekly progress on a project and keeping daily and we
 
 - **Daily streak**: consecutive days with at least one log. If you logged yesterday, the streak stays alive until midnight tonight.
 - **Weekly streak**: consecutive Monday–Sunday weeks with at least one log. If you logged last week, the streak stays alive until this week ends.
-- **Total logs** counts every `/log`. Logging more than once a day adds to the total, but not to the streak.
+- **Total logs** counts every check-in. Logging more than once a day adds to the total, but not to the streak.
 - "Day", "week" and the Sunday 12:00 reminder all use `TIMEZONE` from `.env`.
 
-Data is stored in a local SQLite file (`accountability.db`).
+Data is stored in a local SQLite file (`accountability.db`). The bot only saves **when** each member logged, never what they wrote. The text of a post stays in Discord and isn't copied anywhere.
 
 ## Hosting
 
