@@ -8,8 +8,9 @@ Commands
   /setup <channel> <role>   (admins) choose the reminder channel and participant role
   /register                 join the program (gets the role)
   /unregister               leave the program (history is kept)
-  /stats [member]           totals and daily / weekly streaks
+  /stats [member]           total logs and weekly streaks
   /reminders <on|off>       toggle the Sunday-noon reminder ping
+  /reminder                 (admins) send the weekly reminder right now, for testing
   /leaderboard              top members by current weekly streak
   /backup                   (bot owner) download a copy of the database
 """
@@ -173,13 +174,9 @@ def stats_embed(member: discord.Member, total: int, s: StreakStats) -> discord.E
     embed = discord.Embed(title=f"Accountability stats for {member.display_name}",
                           color=discord.Color.orange())
     embed.set_thumbnail(url=member.display_avatar.url)
-    embed.add_field(name="Total logs", value=str(total), inline=False)
-    embed.add_field(name="🔥 Daily streak", value=f"{s.current_daily} day(s)")
-    embed.add_field(name="🏆 Longest daily", value=f"{s.longest_daily} day(s)")
-    embed.add_field(name="​", value="​")
-    embed.add_field(name="📅 Weekly streak", value=f"{s.current_weekly} week(s)")
-    embed.add_field(name="🏆 Longest weekly", value=f"{s.longest_weekly} week(s)")
-    embed.add_field(name="​", value="​")
+    embed.add_field(name="📝 Total logs", value=str(total))
+    embed.add_field(name="📅 Weekly streak", value=plural(s.current_weekly, "week"))
+    embed.add_field(name="🏆 Longest streak", value=plural(s.longest_weekly, "week"))
     return embed
 
 
@@ -291,17 +288,16 @@ async def leaderboard(interaction: discord.Interaction) -> None:
     rows = []
     for user_id in db.registered_members(interaction.guild_id):
         total, s = member_stats(interaction.guild_id, user_id)
-        rows.append((s.current_weekly, s.current_daily, total, user_id))
-    rows.sort(reverse=True)
+        rows.append((s.current_weekly, total, user_id))
+    rows.sort(reverse=True)  # by weekly streak, ties broken by total logs
     if not rows:
         await interaction.response.send_message("No one has registered yet.", ephemeral=True)
         return
-    lines = [f"**{i}.** <@{uid}> — 📅 {plural(w, 'week')} · 📝 {plural(t, 'log')} · "
-             f"🔥 {plural(d, 'day')}"
-             for i, (w, d, t, uid) in enumerate(rows[:10], start=1)]
+    lines = [f"**{i}.** <@{uid}> — 📅 {plural(w, 'week')} · 📝 {plural(t, 'log')}"
+             for i, (w, t, uid) in enumerate(rows[:10], start=1)]
     embed = discord.Embed(title="Accountability leaderboard",
                           description="\n".join(lines), color=discord.Color.gold())
-    embed.set_footer(text="📅 weekly streak · 📝 total logs · 🔥 daily streak")
+    embed.set_footer(text="📅 weekly streak · 📝 total logs")
     await interaction.response.send_message(
         embed=embed, allowed_mentions=discord.AllowedMentions.none())
 
@@ -329,6 +325,23 @@ async def backup(interaction: discord.Interaction) -> None:
 
 # ---------------------------------------------------------------- reminder task
 
+async def send_reminder(channel: discord.abc.Messageable, user_ids: list[int]) -> None:
+    """Post the weekly reminder, pinging ``user_ids``. Raises on Discord errors."""
+    text = (f"⏰ **Weekly accountability reminder!** "
+            f"@mention {bot.user.mention} in a post to submit your weekly "
+            f"check-in and keep your streak alive.\n")
+    # Discord messages max out at 2000 characters; split mentions if needed.
+    chunks, current = [], text
+    for m in (f"<@{uid}>" for uid in user_ids):
+        if len(current) + len(m) + 1 > 2000:
+            chunks.append(current)
+            current = ""
+        current += m + " "
+    chunks.append(current)
+    for chunk in chunks:
+        await channel.send(chunk, allowed_mentions=discord.AllowedMentions(users=True))
+
+
 @tasks.loop(time=REMINDER_TIME)
 async def weekly_reminder() -> None:
     if datetime.now(TZ).weekday() != SUNDAY:
@@ -341,23 +354,36 @@ async def weekly_reminder() -> None:
         user_ids = db.reminder_recipients(guild.id)
         if not user_ids:
             continue
-        mentions = " ".join(f"<@{uid}>" for uid in user_ids)
-        text = (f"⏰ **Weekly accountability reminder!** It's Sunday — "
-                f"@mention {bot.user.mention} in a post to submit your weekly "
-                f"check-in and keep your streak alive.\n")
-        # Discord messages max out at 2000 characters; split mentions if needed.
-        chunks, current = [], text
-        for m in mentions.split(" "):
-            if len(current) + len(m) + 1 > 2000:
-                chunks.append(current)
-                current = ""
-            current += m + " "
-        chunks.append(current)
         try:
-            for chunk in chunks:
-                await channel.send(chunk, allowed_mentions=discord.AllowedMentions(users=True))
+            await send_reminder(channel, user_ids)
         except discord.HTTPException:
             log.exception("Failed to send reminder in guild %s", guild.id)
+
+
+@bot.tree.command(name="reminder",
+                  description="Admin: send the weekly reminder right now (for testing).")
+@app_commands.guild_only()
+@app_commands.default_permissions(manage_guild=True)
+async def reminder_now(interaction: discord.Interaction) -> None:
+    channel, _ = await get_setup(interaction)
+    if not channel:
+        return
+    user_ids = db.reminder_recipients(interaction.guild_id)
+    if not user_ids:
+        await interaction.response.send_message(
+            "No registered members have reminders turned on, so there's no one to ping.",
+            ephemeral=True)
+        return
+    try:
+        await send_reminder(channel, user_ids)
+    except discord.HTTPException:
+        await interaction.response.send_message(
+            f"I couldn't post in {channel.mention}. Check my permissions there.",
+            ephemeral=True)
+        return
+    await interaction.response.send_message(
+        f"Reminder sent to {channel.mention}, pinging {plural(len(user_ids), 'member')}.",
+        ephemeral=True)
 
 
 @weekly_reminder.before_loop

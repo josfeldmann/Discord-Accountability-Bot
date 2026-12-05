@@ -1,6 +1,6 @@
 # Accountability Bot
 
-A Discord bot for tracking weekly progress on a project and keeping daily and weekly streaks.
+A Discord bot for tracking weekly progress on a project and keeping weekly streaks.
 
 ## Setup
 
@@ -36,17 +36,17 @@ Mentioning the bot's role counts too. Replying to one of the bot's messages does
 | `/setup <channel> <role>` | Admin only. Sets the channel for Sunday reminders and the participant role |
 | `/register` | Join the program and get the role. Reminders are on by default |
 | `/unregister` | Leave the program and lose the role. Your stats are kept |
-| `/stats [member]` | Total logs, current and longest daily and weekly streaks |
+| `/stats [member]` | Total logs, current weekly streak and longest weekly streak |
 | `/reminders on\|off` | Turn the Sunday-noon reminder ping on or off |
-| `/leaderboard` | Top 10 members by current weekly streak, with total logs and daily streak |
+| `/reminder` | Admin only. Sends the weekly reminder right now, for testing |
+| `/leaderboard` | Top 10 members by current weekly streak, with total logs |
 | `/backup` | Bot owner only. Privately sends you a copy of the database |
 
 ## How streaks work
 
-- **Daily streak**: consecutive days with at least one log. If you logged yesterday, the streak stays alive until midnight tonight.
 - **Weekly streak**: consecutive Monday–Sunday weeks with at least one log. If you logged last week, the streak stays alive until this week ends.
-- **Total logs** counts every check-in. Logging more than once a day adds to the total, but not to the streak.
-- "Day", "week" and the Sunday 12:00 reminder all use `TIMEZONE` from `.env`.
+- **Total logs** counts every check-in. Logging more than once a week adds to the total, but not to the streak.
+- Week boundaries and the Sunday 12:00 reminder use `TIMEZONE` from `.env`.
 
 Data is stored in a local SQLite file (`accountability.db`). The bot only saves **when** each member logged, never what they wrote. The text of a post stays in Discord and isn't copied anywhere.
 
