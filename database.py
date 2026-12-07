@@ -6,6 +6,11 @@ import sqlite3
 from datetime import date, datetime, timezone
 from pathlib import Path
 
+from streaks import week_start
+
+# Points earned for the first log of each week.
+POINTS_PER_WEEK = 10
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS guild_config (
     guild_id        INTEGER PRIMARY KEY,
@@ -19,6 +24,7 @@ CREATE TABLE IF NOT EXISTS members (
     registered    INTEGER NOT NULL DEFAULT 1,
     remind        INTEGER NOT NULL DEFAULT 1,
     registered_at TEXT    NOT NULL,
+    points        INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (guild_id, user_id)
 );
 
@@ -45,6 +51,7 @@ class Database:
         self.conn.row_factory = sqlite3.Row
         self.conn.executescript(SCHEMA + LOGS_SCHEMA.format(name="logs"))
         self._drop_old_log_columns()
+        self._add_points_column()
         self.conn.execute(LOGS_INDEX)
         self.conn.commit()
 
@@ -68,6 +75,26 @@ class Database:
             "COMMIT;"
         )
         self.conn.execute("VACUUM")
+
+    def _add_points_column(self) -> None:
+        """Add ``members.points`` to older databases and backfill it.
+
+        Members get POINTS_PER_WEEK for every past week they logged in, matching
+        what they would have earned if points had existed all along.
+        """
+        columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(members)")}
+        if "points" in columns:
+            return
+        self.conn.execute("ALTER TABLE members ADD COLUMN points INTEGER NOT NULL DEFAULT 0")
+        weeks: dict[tuple[int, int], set[date]] = {}
+        for row in self.conn.execute("SELECT DISTINCT guild_id, user_id, log_date FROM logs"):
+            key = (row["guild_id"], row["user_id"])
+            weeks.setdefault(key, set()).add(week_start(date.fromisoformat(row["log_date"])))
+        self.conn.executemany(
+            "UPDATE members SET points = ? WHERE guild_id = ? AND user_id = ?",
+            [(len(w) * POINTS_PER_WEEK, g, u) for (g, u), w in weeks.items()],
+        )
+        self.conn.commit()
 
     def backup_to(self, path: str | Path) -> None:
         """Write a consistent copy of the live database to ``path``."""
@@ -153,16 +180,41 @@ class Database:
         ).fetchall()
         return [r["user_id"] for r in rows]
 
-    # ---------- logs ----------
-    def add_log(self, guild_id: int, user_id: int, log_date: date) -> int:
-        cur = self.conn.execute(
-            """INSERT INTO logs (guild_id, user_id, log_date, created_at)
-               VALUES (?, ?, ?, ?)""",
-            (guild_id, user_id, log_date.isoformat(),
-             datetime.now(timezone.utc).isoformat()),
+    # ---------- points ----------
+    def get_points(self, guild_id: int, user_id: int) -> int:
+        row = self.get_member(guild_id, user_id)
+        return row["points"] if row else 0
+
+    def set_points(self, guild_id: int, user_id: int, points: int) -> None:
+        self.conn.execute(
+            "UPDATE members SET points = ? WHERE guild_id = ? AND user_id = ?",
+            (points, guild_id, user_id),
         )
         self.conn.commit()
-        return cur.lastrowid
+
+    # ---------- logs ----------
+    def add_log(self, guild_id: int, user_id: int, log_date: date) -> int:
+        """Record a log. Returns the points awarded (POINTS_PER_WEEK for the
+        member's first log of that week, otherwise 0)."""
+        first_this_week = not self.conn.execute(
+            "SELECT 1 FROM logs WHERE guild_id = ? AND user_id = ? AND log_date >= ? "
+            "AND log_date <= ? LIMIT 1",
+            (guild_id, user_id, week_start(log_date).isoformat(), log_date.isoformat()),
+        ).fetchone()
+        awarded = POINTS_PER_WEEK if first_this_week else 0
+        with self.conn:  # one transaction: the log and its points land together
+            self.conn.execute(
+                """INSERT INTO logs (guild_id, user_id, log_date, created_at)
+                   VALUES (?, ?, ?, ?)""",
+                (guild_id, user_id, log_date.isoformat(),
+                 datetime.now(timezone.utc).isoformat()),
+            )
+            if awarded:
+                self.conn.execute(
+                    "UPDATE members SET points = points + ? WHERE guild_id = ? AND user_id = ?",
+                    (awarded, guild_id, user_id),
+                )
+        return awarded
 
     def total_logs(self, guild_id: int, user_id: int) -> int:
         return self.conn.execute(

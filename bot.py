@@ -2,16 +2,19 @@
 
 Logging
   A registered member @mentions the bot in a post in any channel. The bot reacts
-  with 👍 and privately DMs them their updated weekly streak.
+  with 👍 and privately DMs them their updated weekly streak. The first log of
+  each week earns POINTS_PER_WEEK points.
 
 Commands
   /setup <channel> <role>   (admins) choose the reminder channel and participant role
   /register                 join the program (gets the role)
   /unregister               leave the program (history is kept)
-  /stats [member]           total logs and weekly streaks
+  /stats [member]           points, total logs and weekly streaks
   /reminders <on|off>       toggle the Sunday-noon reminder ping
   /reminder                 (admins) send the weekly reminder right now, for testing
-  /leaderboard              top members by current weekly streak
+  /leaderboard              top members by points
+  /add-points <member> <n>  (admins) add points (negative to remove)
+  /set-points <member> <n>  (admins) set a member's points
   /backup                   (bot owner) download a copy of the database
 """
 
@@ -30,7 +33,7 @@ from discord import app_commands
 from discord.ext import commands, tasks
 from dotenv import load_dotenv
 
-from database import Database
+from database import POINTS_PER_WEEK, Database
 from streaks import StreakStats, compute_streaks, week_start
 
 if sys.version_info < (3, 10):
@@ -153,8 +156,9 @@ async def record_mention_log(message: discord.Message) -> None:
         return
 
     # Only the timestamp is saved; the post's text is never stored.
-    db.add_log(guild_id, user.id, today())
+    awarded = db.add_log(guild_id, user.id, today())
     total, s = member_stats(guild_id, user.id)
+    points = db.get_points(guild_id, user.id)
 
     try:
         await message.add_reaction("👍")
@@ -166,14 +170,17 @@ async def record_mention_log(message: discord.Message) -> None:
         message,
         "✅ **Log Recorded - Weekly Checkin Complete**\n"
         f"Current Streak: {plural(s.current_weekly, 'week')}\n"
-        f"Total Logs: {total}",
+        f"Total Logs: {total}\n"
+        f"Points: {points}" + (f" (+{awarded})" if awarded else ""),
     )
 
 
-def stats_embed(member: discord.Member, total: int, s: StreakStats) -> discord.Embed:
+def stats_embed(member: discord.Member, points: int, total: int,
+                s: StreakStats) -> discord.Embed:
     embed = discord.Embed(title=f"Accountability stats for {member.display_name}",
                           color=discord.Color.orange())
     embed.set_thumbnail(url=member.display_avatar.url)
+    embed.add_field(name="⭐ Points", value=str(points), inline=False)
     embed.add_field(name="📝 Total logs", value=str(total))
     embed.add_field(name="📅 Weekly streak", value=plural(s.current_weekly, "week"))
     embed.add_field(name="🏆 Longest streak", value=plural(s.longest_weekly, "week"))
@@ -259,7 +266,8 @@ async def stats(interaction: discord.Interaction,
             f"{member.display_name} hasn't registered.", ephemeral=True)
         return
     total, s = member_stats(interaction.guild_id, member.id)
-    await interaction.response.send_message(embed=stats_embed(member, total, s))
+    points = db.get_points(interaction.guild_id, member.id)
+    await interaction.response.send_message(embed=stats_embed(member, points, total, s))
 
 
 @bot.tree.command(description="Turn the Sunday-noon weekly reminder on or off.")
@@ -282,24 +290,76 @@ async def reminders(interaction: discord.Interaction,
     )
 
 
-@bot.tree.command(description="Top members by current weekly streak.")
+@bot.tree.command(description="Top members by points.")
 @app_commands.guild_only()
 async def leaderboard(interaction: discord.Interaction) -> None:
     rows = []
     for user_id in db.registered_members(interaction.guild_id):
         total, s = member_stats(interaction.guild_id, user_id)
-        rows.append((s.current_weekly, total, user_id))
-    rows.sort(reverse=True)  # by weekly streak, ties broken by total logs
+        points = db.get_points(interaction.guild_id, user_id)
+        rows.append((points, s.current_weekly, total, user_id))
+    rows.sort(reverse=True)  # by points; ties broken by weekly streak, then total logs
     if not rows:
         await interaction.response.send_message("No one has registered yet.", ephemeral=True)
         return
-    lines = [f"**{i}.** <@{uid}> — 📅 {plural(w, 'week')} · 📝 {plural(t, 'log')}"
-             for i, (w, t, uid) in enumerate(rows[:10], start=1)]
+    lines = [f"**{i}.** <@{uid}> — ⭐ {plural(p, 'point')} · 📅 {plural(w, 'week')} · "
+             f"📝 {plural(t, 'log')}"
+             for i, (p, w, t, uid) in enumerate(rows[:10], start=1)]
     embed = discord.Embed(title="Accountability leaderboard",
                           description="\n".join(lines), color=discord.Color.gold())
-    embed.set_footer(text="📅 weekly streak · 📝 total logs")
+    embed.set_footer(text="⭐ points · 📅 weekly streak · 📝 total logs")
     await interaction.response.send_message(
         embed=embed, allowed_mentions=discord.AllowedMentions.none())
+
+
+async def check_points_target(interaction: discord.Interaction,
+                              member: discord.Member) -> bool:
+    if db.is_registered(interaction.guild_id, member.id):
+        return True
+    await interaction.response.send_message(
+        f"{member.mention} isn't registered, so they don't have points.",
+        ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+    return False
+
+
+@bot.tree.command(name="add-points",
+                  description="Admin: add points to a member (use a negative number to remove).")
+@app_commands.guild_only()
+@app_commands.default_permissions(manage_guild=True)
+@app_commands.describe(member="Who gets the points",
+                       amount="How many points to add; negative removes points")
+async def add_points(interaction: discord.Interaction, member: discord.Member,
+                     amount: app_commands.Range[int, -1_000_000, 1_000_000]) -> None:
+    if not await check_points_target(interaction, member):
+        return
+    old = db.get_points(interaction.guild_id, member.id)
+    new = old + amount
+    if new < 0:
+        await interaction.response.send_message(
+            f"{member.mention} only has {plural(old, 'point')}; points can't go below 0.",
+            ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+        return
+    db.set_points(interaction.guild_id, member.id, new)
+    await interaction.response.send_message(
+        f"{'Added' if amount >= 0 else 'Removed'} {plural(abs(amount), 'point')} "
+        f"{'to' if amount >= 0 else 'from'} {member.mention}. They now have "
+        f"{plural(new, 'point')} (was {old}).",
+        ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+
+
+@bot.tree.command(name="set-points", description="Admin: set a member's points.")
+@app_commands.guild_only()
+@app_commands.default_permissions(manage_guild=True)
+@app_commands.describe(member="Whose points to set", amount="Their new point total")
+async def set_points(interaction: discord.Interaction, member: discord.Member,
+                     amount: app_commands.Range[int, 0, 1_000_000_000]) -> None:
+    if not await check_points_target(interaction, member):
+        return
+    old = db.get_points(interaction.guild_id, member.id)
+    db.set_points(interaction.guild_id, member.id, amount)
+    await interaction.response.send_message(
+        f"Set {member.mention}'s points to {amount} (was {old}).",
+        ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
 
 
 @bot.tree.command(description="Bot owner: download a backup of the database.")

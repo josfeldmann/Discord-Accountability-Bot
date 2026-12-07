@@ -24,6 +24,7 @@ Registered members log a check-in by **@mentioning the bot in a post, in any cha
 > ✅ **Log Recorded - Weekly Checkin Complete**
 > Current Streak: 2 weeks
 > Total Logs: 14
+> Points: 120 (+10)
 
 Discord only allows "only you can see this" messages as replies to slash commands, so the confirmation comes by DM. If someone has DMs from server members turned off, the bot replies under their post instead, and that reply deletes itself after 15 seconds.
 
@@ -36,11 +37,21 @@ Mentioning the bot's role counts too. Replying to one of the bot's messages does
 | `/setup <channel> <role>` | Admin only. Sets the channel for Sunday reminders and the participant role |
 | `/register` | Join the program and get the role. Reminders are on by default |
 | `/unregister` | Leave the program and lose the role. Your stats are kept |
-| `/stats [member]` | Total logs, current weekly streak and longest weekly streak |
+| `/stats [member]` | Points, total logs, current weekly streak and longest weekly streak |
 | `/reminders on\|off` | Turn the Sunday-noon reminder ping on or off. You're only pinged if you haven't checked in that week |
 | `/reminder` | Admin only. Sends the weekly reminder right now, for testing. It pings the same people the Sunday reminder would |
-| `/leaderboard` | Top 10 members by current weekly streak, with total logs |
+| `/leaderboard` | Top 10 members by points, with weekly streak and total logs |
+| `/add-points <member> <amount>` | Admin only. Adds points; use a negative amount to remove them |
+| `/set-points <member> <amount>` | Admin only. Sets a member's points to an exact number |
 | `/backup` | Bot owner only. Privately sends you a copy of the database |
+
+## Points
+
+- Every registered member has a point total, starting at 0.
+- The **first log each week** (Monday–Sunday) earns **10 points**. Further logs that week count toward total logs but earn no extra points.
+- Admins can adjust points with `/add-points` and `/set-points`. Points can't go below 0.
+- The leaderboard is ranked by points. Ties go to the longer weekly streak, then to more total logs.
+- When points were added, existing members got 10 points for every past week they had logged.
 
 ## How streaks work
 
