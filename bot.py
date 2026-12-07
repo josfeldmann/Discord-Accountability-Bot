@@ -31,7 +31,7 @@ from discord.ext import commands, tasks
 from dotenv import load_dotenv
 
 from database import Database
-from streaks import StreakStats, compute_streaks
+from streaks import StreakStats, compute_streaks, week_start
 
 if sys.version_info < (3, 10):
     sys.exit("This bot needs Python 3.10 or newer. Pick a newer Python version on your host.")
@@ -351,9 +351,9 @@ async def weekly_reminder() -> None:
         channel = guild and guild.get_channel(cfg["log_channel_id"])
         if not channel:
             continue
-        user_ids = db.reminder_recipients(guild.id)
+        user_ids = db.reminder_recipients(guild.id, week_start(today()))
         if not user_ids:
-            continue
+            continue  # everyone has already checked in this week
         try:
             await send_reminder(channel, user_ids)
         except discord.HTTPException:
@@ -368,10 +368,11 @@ async def reminder_now(interaction: discord.Interaction) -> None:
     channel, _ = await get_setup(interaction)
     if not channel:
         return
-    user_ids = db.reminder_recipients(interaction.guild_id)
+    user_ids = db.reminder_recipients(interaction.guild_id, week_start(today()))
     if not user_ids:
         await interaction.response.send_message(
-            "No registered members have reminders turned on, so there's no one to ping.",
+            "No one to ping: every registered member with reminders on has "
+            "already checked in this week.",
             ephemeral=True)
         return
     try:

@@ -37,8 +37,8 @@ Mentioning the bot's role counts too. Replying to one of the bot's messages does
 | `/register` | Join the program and get the role. Reminders are on by default |
 | `/unregister` | Leave the program and lose the role. Your stats are kept |
 | `/stats [member]` | Total logs, current weekly streak and longest weekly streak |
-| `/reminders on\|off` | Turn the Sunday-noon reminder ping on or off |
-| `/reminder` | Admin only. Sends the weekly reminder right now, for testing |
+| `/reminders on\|off` | Turn the Sunday-noon reminder ping on or off. You're only pinged if you haven't checked in that week |
+| `/reminder` | Admin only. Sends the weekly reminder right now, for testing. It pings the same people the Sunday reminder would |
 | `/leaderboard` | Top 10 members by current weekly streak, with total logs |
 | `/backup` | Bot owner only. Privately sends you a copy of the database |
 

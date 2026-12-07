@@ -133,10 +133,16 @@ class Database:
         )
         self.conn.commit()
 
-    def reminder_recipients(self, guild_id: int) -> list[int]:
+    def reminder_recipients(self, guild_id: int, week_start: date) -> list[int]:
+        """Registered members with reminders on who haven't logged since ``week_start``."""
         rows = self.conn.execute(
-            "SELECT user_id FROM members WHERE guild_id = ? AND registered = 1 AND remind = 1",
-            (guild_id,),
+            """SELECT m.user_id FROM members m
+               WHERE m.guild_id = ? AND m.registered = 1 AND m.remind = 1
+                 AND NOT EXISTS (
+                     SELECT 1 FROM logs l
+                     WHERE l.guild_id = m.guild_id AND l.user_id = m.user_id
+                       AND l.log_date >= ?)""",
+            (guild_id, week_start.isoformat()),
         ).fetchall()
         return [r["user_id"] for r in rows]
 
