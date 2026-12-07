@@ -107,4 +107,5 @@ Your `.env` and `accountability.db` aren't in the zip, so they're kept.
 | `DISCORD_TOKEN is not set` | `.env` is missing or misnamed. It must be called exactly `.env` and sit next to `bot.py`. |
 | `LoginFailure: Improper token` | The token is wrong. Reset it in the Developer Portal and paste the new one into `.env`. |
 | `This bot needs Python 3.10 or newer` | Choose a newer Python version (Startup tab or server settings). |
+| `429 Too Many Requests` / `Error 1015` / `You are being rate limited`, or the bot's message about Discord blocking the IP | Discord has temporarily banned the server's **shared IP**, usually because of other bots on the same machine. It isn't a code problem. Don't keep pressing Restart, since each attempt hits Discord again. The bot now waits 15 minutes and then lets Wispbyte restart it; bans usually lift within about an hour. If it keeps happening, ask Wispbyte support to move your server to a different node. |
 | Bot is offline after a couple of weeks | You missed the 14-day login. Log in to the client area and start the server again. |

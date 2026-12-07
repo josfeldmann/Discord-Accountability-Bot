@@ -24,6 +24,7 @@ import logging
 import os
 import sys
 import tempfile
+import time as time_mod
 from pathlib import Path
 from datetime import date, datetime, time
 from zoneinfo import ZoneInfo
@@ -54,6 +55,7 @@ DEV_GUILD_ID = os.getenv("GUILD_ID")  # optional: instant command sync to one se
 
 REMINDER_TIME = time(hour=12, minute=0, tzinfo=TZ)
 SUNDAY = 6
+LOGIN_RETRY_WAIT = 15 * 60  # seconds to wait after Discord rate-limits our IP
 
 log = logging.getLogger("accountability")
 db = Database(DB_PATH)
@@ -468,5 +470,26 @@ async def on_app_command_error(interaction: discord.Interaction,
         await interaction.response.send_message(msg, ephemeral=True)
 
 
+def main() -> None:
+    try:
+        bot.run(TOKEN, root_logger=True)
+    except discord.HTTPException as error:
+        if error.status != 429:
+            raise
+        # Usually Cloudflare error 1015: Discord has temporarily banned this
+        # machine's IP address. On shared hosting this is often caused by other
+        # bots on the same IP. Retrying right away only extends the ban, so wait
+        # quietly, then exit and let the host restart us for a fresh attempt.
+        log.error(
+            "Discord is temporarily blocking this server's IP address "
+            "(HTTP 429, Cloudflare error 1015). This is not a bug in the bot. "
+            "Waiting %d minutes before exiting so the host can restart it. "
+            "If this keeps happening, ask your host to move the server to "
+            "another node/IP.", LOGIN_RETRY_WAIT // 60,
+        )
+        time_mod.sleep(LOGIN_RETRY_WAIT)
+        sys.exit(1)
+
+
 if __name__ == "__main__":
-    bot.run(TOKEN, root_logger=True)
+    main()
