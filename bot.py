@@ -15,6 +15,7 @@ Commands
   /leaderboard              top members by points
   /add-points <member> <n>  (admins) add points (negative to remove)
   /set-points <member> <n>  (admins) set a member's points
+  /info                     describe the bot and list all commands
   /backup                   (bot owner) download a copy of the database
 """
 
@@ -362,6 +363,38 @@ async def set_points(interaction: discord.Interaction, member: discord.Member,
     await interaction.response.send_message(
         f"Set {member.mention}'s points to {amount} (was {old}).",
         ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+
+
+@bot.tree.command(description="What this bot does and how to use it.")
+async def info(interaction: discord.Interaction) -> None:
+    embed = discord.Embed(
+        title="Accountability Bot",
+        description=(
+            "Track your weekly progress on your project and keep your streak alive.\n\n"
+            f"**How to log:** @mention {bot.user.mention} in a post in any channel. "
+            "I'll react with 👍 and DM you your streak, total logs and points. "
+            f"Your first log each week (Monday–Sunday) earns **{POINTS_PER_WEEK} points**.\n\n"
+            "Every Sunday at noon I remind registered members who haven't "
+            "checked in that week yet."
+        ),
+        color=discord.Color.blurple(),
+    )
+    embed.add_field(name="Commands", inline=False, value=(
+        "`/register` — join the program and get the role\n"
+        "`/unregister` — leave the program (your stats are kept)\n"
+        "`/stats [member]` — points, total logs and weekly streaks\n"
+        "`/leaderboard` — top members by points\n"
+        "`/reminders on|off` — turn your Sunday reminder on or off\n"
+        "`/info` — show this message"
+    ))
+    embed.add_field(name="Admin commands", inline=False, value=(
+        "`/setup <channel> <role>` — set the reminder channel and participant role\n"
+        "`/reminder` — send the weekly reminder now, for testing\n"
+        "`/add-points <member> <amount>` — add points (negative removes them)\n"
+        "`/set-points <member> <amount>` — set a member's points\n"
+        "`/backup` — bot owner only: download a copy of the database"
+    ))
+    await interaction.response.send_message(embed=embed, ephemeral=True)
 
 
 @bot.tree.command(description="Bot owner: download a backup of the database.")

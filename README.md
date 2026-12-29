@@ -44,6 +44,7 @@ Mentioning the bot's role counts too. Replying to one of the bot's messages does
 | `/add-points <member> <amount>` | Admin only. Adds points; use a negative amount to remove them |
 | `/set-points <member> <amount>` | Admin only. Sets a member's points to an exact number |
 | `/backup` | Bot owner only. Privately sends you a copy of the database |
+| `/info` | Briefly describes the bot and lists every command |
 
 ## Points
 
