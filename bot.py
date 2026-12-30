@@ -3,7 +3,7 @@
 Logging
   A registered member @mentions the bot in a post in any channel. The bot reacts
   with 👍 and privately DMs them their updated weekly streak. The first log of
-  each week earns POINTS_PER_WEEK points.
+  each week earns POINTS_PER_WEEK points, plus a streak bonus.
 
 Commands
   /setup <channel> <role>   (admins) choose the reminder channel and participant role
@@ -16,6 +16,8 @@ Commands
   /add-points <member> <n>  (admins) add points (negative to remove)
   /set-points <member> <n>  (admins) set a member's points
   /info                     describe the bot and list all commands
+  /inpersonattendance <members>  (admins) +5 points and +1 event for each attendee
+  /presentedgame <member>   (admins) +50 points and +1 presentation
   /backup                   (bot owner) download a copy of the database
 """
 
@@ -23,6 +25,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import sys
 import tempfile
 import time as time_mod
@@ -35,7 +38,8 @@ from discord import app_commands
 from discord.ext import commands, tasks
 from dotenv import load_dotenv
 
-from database import POINTS_PER_WEEK, Database
+from database import (EVENT_ATTENDANCE_POINTS, POINTS_PER_WEEK, PRESENTATION_POINTS,
+                      STREAK_BONUS_MAX_WEEKS, Database, streak_bonus)
 from streaks import StreakStats, compute_streaks, week_start
 
 if sys.version_info < (3, 10):
@@ -159,7 +163,7 @@ async def record_mention_log(message: discord.Message) -> None:
         return
 
     # Only the timestamp is saved; the post's text is never stored.
-    awarded = db.add_log(guild_id, user.id, today())
+    base, bonus = db.add_log(guild_id, user.id, today())
     total, s = member_stats(guild_id, user.id)
     points = db.get_points(guild_id, user.id)
 
@@ -174,12 +178,19 @@ async def record_mention_log(message: discord.Message) -> None:
         "✅ **Log Recorded - Weekly Checkin Complete**\n"
         f"Current Streak: {plural(s.current_weekly, 'week')}\n"
         f"Total Logs: {total}\n"
-        f"Points: {points}" + (f" (+{awarded})" if awarded else ""),
+        f"Points: {points}" + points_note(base, bonus),
     )
 
 
-def stats_embed(member: discord.Member, points: int, total: int,
+def points_note(base: int, bonus: int) -> str:
+    if not base:
+        return ""
+    return f" (+{base}, +{bonus} streak bonus)" if bonus else f" (+{base})"
+
+
+def stats_embed(member: discord.Member, row, total: int,
                 s: StreakStats) -> discord.Embed:
+    points = row["points"]
     embed = discord.Embed(title=f"Accountability stats for {member.display_name}",
                           color=discord.Color.orange())
     embed.set_thumbnail(url=member.display_avatar.url)
@@ -187,6 +198,8 @@ def stats_embed(member: discord.Member, points: int, total: int,
     embed.add_field(name="📝 Total logs", value=str(total))
     embed.add_field(name="📅 Weekly streak", value=plural(s.current_weekly, "week"))
     embed.add_field(name="🏆 Longest streak", value=plural(s.longest_weekly, "week"))
+    embed.add_field(name="🤝 Events attended", value=str(row["events_attended"]))
+    embed.add_field(name="🎮 Games presented", value=str(row["presentations"]))
     return embed
 
 
@@ -269,8 +282,8 @@ async def stats(interaction: discord.Interaction,
             f"{member.display_name} hasn't registered.", ephemeral=True)
         return
     total, s = member_stats(interaction.guild_id, member.id)
-    points = db.get_points(interaction.guild_id, member.id)
-    await interaction.response.send_message(embed=stats_embed(member, points, total, s))
+    row = db.get_member(interaction.guild_id, member.id)
+    await interaction.response.send_message(embed=stats_embed(member, row, total, s))
 
 
 @bot.tree.command(description="Turn the Sunday-noon weekly reminder on or off.")
@@ -365,6 +378,54 @@ async def set_points(interaction: discord.Interaction, member: discord.Member,
         ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
 
 
+USER_MENTION = re.compile(r"<@!?(\d+)>")
+
+
+@bot.tree.command(name="inpersonattendance",
+                  description=f"Admin: give attendees of an in-person event "
+                              f"{EVENT_ATTENDANCE_POINTS} points each.")
+@app_commands.guild_only()
+@app_commands.default_permissions(manage_guild=True)
+@app_commands.describe(attendees="@mention everyone who attended, e.g. @Alex @Sam @Jo")
+async def in_person_attendance(interaction: discord.Interaction, attendees: str) -> None:
+    ids = list(dict.fromkeys(int(i) for i in USER_MENTION.findall(attendees)))
+    if not ids:
+        await interaction.response.send_message(
+            "@mention the attendees in the `attendees` box, e.g. `@Alex @Sam`.",
+            ephemeral=True)
+        return
+    registered = [uid for uid in ids if db.is_registered(interaction.guild_id, uid)]
+    skipped = [uid for uid in ids if uid not in registered]
+    db.award(interaction.guild_id, registered, EVENT_ATTENDANCE_POINTS, "events_attended")
+    lines = []
+    if registered:
+        lines.append(f"Gave {EVENT_ATTENDANCE_POINTS} points and +1 event to "
+                     f"{plural(len(registered), 'member')}: "
+                     + " ".join(f"<@{uid}>" for uid in registered))
+    if skipped:
+        lines.append("Skipped (not registered): " + " ".join(f"<@{uid}>" for uid in skipped))
+    await interaction.response.send_message(
+        "\n".join(lines), ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+
+
+@bot.tree.command(name="presentedgame",
+                  description=f"Admin: give a member {PRESENTATION_POINTS} points for "
+                              f"presenting their game at a large event.")
+@app_commands.guild_only()
+@app_commands.default_permissions(manage_guild=True)
+@app_commands.describe(member="Who presented their game")
+async def presented_game(interaction: discord.Interaction, member: discord.Member) -> None:
+    if not await check_points_target(interaction, member):
+        return
+    db.award(interaction.guild_id, [member.id], PRESENTATION_POINTS, "presentations")
+    row = db.get_member(interaction.guild_id, member.id)
+    await interaction.response.send_message(
+        f"Gave {member.mention} {PRESENTATION_POINTS} points for presenting their game. "
+        f"They now have {plural(row['points'], 'point')} and "
+        f"{plural(row['presentations'], 'presentation')}.",
+        ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+
+
 @bot.tree.command(description="What this bot does and how to use it.")
 async def info(interaction: discord.Interaction) -> None:
     embed = discord.Embed(
@@ -373,7 +434,9 @@ async def info(interaction: discord.Interaction) -> None:
             "Track your weekly progress on your project and keep your streak alive.\n\n"
             f"**How to log:** @mention {bot.user.mention} in a post in any channel. "
             "I'll react with 👍 and DM you your streak, total logs and points. "
-            f"Your first log each week (Monday–Sunday) earns **{POINTS_PER_WEEK} points**.\n\n"
+            f"Your first log each week (Monday–Sunday) earns **{POINTS_PER_WEEK} points**, plus "
+            f"a streak bonus of 1 point per week of streak beyond the first "
+            f"(up to +{streak_bonus(STREAK_BONUS_MAX_WEEKS)}).\n\n"
             "Every Sunday at noon I remind registered members who haven't "
             "checked in that week yet."
         ),
@@ -382,7 +445,7 @@ async def info(interaction: discord.Interaction) -> None:
     embed.add_field(name="Commands", inline=False, value=(
         "`/register` — join the program and get the role\n"
         "`/unregister` — leave the program (your stats are kept)\n"
-        "`/stats [member]` — points, total logs and weekly streaks\n"
+        "`/stats [member]` — points, logs, streaks, events and presentations\n"
         "`/leaderboard` — top members by points\n"
         "`/reminders on|off` — turn your Sunday reminder on or off\n"
         "`/info` — show this message"
@@ -392,6 +455,10 @@ async def info(interaction: discord.Interaction) -> None:
         "`/reminder` — send the weekly reminder now, for testing\n"
         "`/add-points <member> <amount>` — add points (negative removes them)\n"
         "`/set-points <member> <amount>` — set a member's points\n"
+        f"`/inpersonattendance <members>` — +{EVENT_ATTENDANCE_POINTS} points and "
+        "+1 event for each attendee\n"
+        f"`/presentedgame <member>` — +{PRESENTATION_POINTS} points for presenting "
+        "at a large event\n"
         "`/backup` — bot owner only: download a copy of the database"
     ))
     await interaction.response.send_message(embed=embed, ephemeral=True)
